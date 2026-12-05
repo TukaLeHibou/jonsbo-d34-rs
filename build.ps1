@@ -59,7 +59,7 @@ try {
     cargo build --release
     if ($LASTEXITCODE) { throw 'cargo build failed' }
 } finally { Pop-Location }
-$app = Join-Path $root 'target\release'
+$app = if ($env:CARGO_TARGET_DIR) { Join-Path $env:CARGO_TARGET_DIR 'release' } else { Join-Path $root 'target\release' }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Get-ChildItem $dist -File | Remove-Item
 

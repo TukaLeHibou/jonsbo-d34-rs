@@ -1,60 +1,106 @@
+<div align="center">
+
 # Jonsbo D34 Mon RS
 
-Small Windows tray app that drives the screen of the **JONSBO D34** case: clock, CPU temperature, CPU load,
-CPU clock and GPU temperature. A Rust port of [Jonsbo D34 Mon](https://github.com/perseval-BLR/JonsboD34Mon),
-a replacement for JONSBO's own *PC Monitor All*.
+**Drives the little screen of the JONSBO D34 case. Light, quiet, and without JONSBO's bloated app.**
 
-- One ~0.5 MB exe, no runtime to install, a few MB of RAM.
-- No sensor library: CPU sensors are read through the signed [PawnIO](https://pawnio.eu) driver with the
-  official signed modules, GPU temperature straight from Windows (the query Task Manager uses).
-- Window drawn as the case screen itself (frame, glass panel, same layout), silver or dark frame, English / French / Russian, °C / °F,
-  sensor refresh rate from 250 ms to 5 s (tray submenu or window button),
-  sensor picker per value, autostart without UAC prompt, portable mode.
+[![Release](https://img.shields.io/github/v/release/TukaLeHibou/jonsbo-d34-rs?label=release)](../../releases/latest)
+![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
+![Rust](https://img.shields.io/badge/made%20with-Rust-B7410E)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
+<img src="docs/window.png" alt="The app window: a copy of the case screen showing time, CPU temperature, GPU temperature, CPU usage and CPU clock" width="250">
+
+</div>
+
+The D34's front screen shows the time, CPU temperature, GPU temperature, CPU load and CPU clock, but only
+while an app on the PC feeds it. JONSBO's own *PC Monitor All* does that for 15 to 19 % of a CPU core,
+72 MB of RAM and a handle leak, and Windows Defender flags it.
+This is a lightweight replacement written in Rust: a port of
+[Jonsbo D34 Mon](https://github.com/perseval-BLR/JonsboD34Mon), with no .NET and no sensor library.
+
+## Why it's nice
+
+|                        | PC Monitor All (JONSBO) | Jonsbo D34 Mon RS |
+|------------------------|-------------------------|-------------------|
+| CPU use                | 15–19 % of a core       | **~0.15 %** of a core |
+| Memory                 | 72 MB                   | **~9 MB** private, ~3 MB in RAM |
+| Handles                | 44,000+, growing ~5/s   | ~255, stable |
+| Size                   | 10+ MB                  | **one 0.5 MB exe** |
+| Runtime to install     | .NET Framework          | none |
+
+*Measured on a Ryzen 7 7800X3D + RTX 5080, refresh at 1 s, window closed.*
+
+- 🖥️ **The window is the case screen**: same layout, same seven-segment digits, a glass panel in a silver
+  (or dark) frame. What you see is what the case shows.
+- 🌡️ **Real sensors**: CPU temperature and clock come through the signed [PawnIO](https://pawnio.eu) driver and
+  its official modules (AMD Zen 1–5, Intel Core). GPU temperature comes straight from Windows, through the same
+  query Task Manager uses (NVIDIA, AMD, Intel).
+- 🎛️ **Pick your sensor** for each value: click it. Tctl/Tdie, a CCD, the hottest core, the fastest core...
+- ⏱️ **Refresh rate** from 250 ms to 5 s, from the window or the tray menu.
+- 🌍 English, French, Russian · °C / °F · dark or light frame.
+- 🚀 **Autostart without a UAC prompt** (through a scheduled task), and a **portable** mode if you'd rather not install.
 
 ## Install
 
-1. Download the `.msi` for your language from [Releases](../../releases) (or the portable `.zip`).
-2. Run it. The file isn't code-signed, so SmartScreen warns: *More info* > *Run anyway*.
-   Windows then asks for admin rights: the setup also installs PawnIO if it is missing.
-3. That's it: the app sits in the tray, and *Autostart* in its window starts it with Windows.
+1. Grab the `.msi` for your language from the [latest release](../../releases/latest)
+   (or the portable `.zip`).
+2. Run it. The file isn't code-signed, so SmartScreen complains: *More info* > *Run anyway*.
+   Windows then asks for admin rights, because the setup also installs PawnIO if it's missing.
+3. Done: the app sits in the tray. Click its icon to open the window, and turn on *Autostart*.
 
-Check the download against `SHA256SUMS.txt` on the release page:
-`Get-FileHash .\JonsboD34MonRS.1.0.0.en.msi -Algorithm SHA256`.
+Check your download against `SHA256SUMS.txt` on the release page:
 
-Requirements:
+```powershell
+Get-FileHash .\JonsboD34MonRS.1.0.0.en.msi -Algorithm SHA256
+```
+
+You need:
 
 - Windows 10 or 11, 64-bit
 - a JONSBO D34 with its screen plugged into an internal USB header
 - JONSBO's *PC Monitor All* uninstalled (two apps would fight over the screen)
-- for the CPU temperature and clock: AMD Ryzen / Threadripper (Zen 1 to Zen 5) or Intel Core.
-  Other CPUs still get load, the Windows clock and the GPU temperature.
+- for CPU temperature and clock: AMD Ryzen / Threadripper (Zen 1 to Zen 5) or Intel Core.
+  Other CPUs still get the load, the Windows clock and the GPU temperature.
 
-## Sensors
+## Using it
 
-| Value | Options |
+- **Click** the tray icon to open the window. **Right-click** it for the quick menu (screen on/off, °F, refresh rate, quit).
+- **Click a value** in the window to choose which sensor feeds it.
+- **Drag** the window by any empty spot on the panel. The **–** button sends it back to the tray.
+- **Screen** turns the case screen off and on. **Quit** stops the app and blanks the screen.
+
+| Value | Sensors |
 |---|---|
-| CPU temp. | AMD: `Core (Tctl/Tdie)` (default), per-CCD `CCDn (Tdie)`, CCDs max/average. Intel: `CPU Package` (default), per-core, core max |
-| GPU temp. | each discrete GPU that reports a temperature (NVIDIA, AMD, Intel) |
+| CPU temp. | AMD: `Core (Tctl/Tdie)` (default), each `CCDn (Tdie)`, CCD max / average. Intel: `CPU Package` (default), each core, core max |
+| GPU temp. | each GPU that reports a temperature. The default is the one with the most dedicated memory, so not the iGPU |
 | CPU usage | `CPU Total` (default), `CPU Core Max` |
-| CPU freq. | highest core clock (default), per core, Windows' average |
+| CPU freq. | fastest core (default), each core, Windows' average |
 
-`Core (Tctl/Tdie)` is the sensor the BIOS fan curves follow on Ryzen.
+On Ryzen, `Core (Tctl/Tdie)` is the sensor the BIOS fan curves follow.
 
-Troubleshooting: `jonsbo-d34-rs.exe --probe probe.txt` (from an admin prompt) writes every sensor it finds,
-the defaults it would pick and the cost of a refresh. Errors go to `%APPDATA%\JonsboD34MonRS\error.log`.
+## Something wrong?
 
-## Build
+From an admin prompt, `jonsbo-d34-rs.exe --probe probe.txt` writes every sensor it finds, the defaults it would
+pick and how long a refresh takes. Errors go to `%APPDATA%\JonsboD34MonRS\error.log`.
+Open an [issue](../../issues) with both files and your CPU / GPU model.
+
+## Build it yourself
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File build.ps1
 ```
 
-The script downloads a pinned, checksum-verified standalone Rust toolchain and PawnIO setup into `.toolchain\`
-and builds everything from there: nothing is installed on the PC. The MSI needs a .NET SDK 8+ on the PC
-(WiX 5 runs through it; its packages also stay in `.toolchain\`). `-SkipInstaller` builds the exe and the
-portable zip only. Output goes to `dist\`.
+The script downloads a pinned, checksum-verified standalone Rust toolchain and the PawnIO setup into
+`.toolchain\`, and builds everything from there. **Nothing gets installed on your PC**: deleting `.toolchain\`
+removes it all. The MSI needs a .NET SDK 8+ to run WiX 5, whose packages also stay in `.toolchain\`.
+`-SkipInstaller` builds only the exe and the portable zip. Output lands in `dist\`.
 
-## License
+## Credits and license
 
-MIT, see [LICENSE](LICENSE). Third-party parts: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+MIT, see [LICENSE](LICENSE). Thanks to the authors of [Jonsbo D34 Mon](https://github.com/perseval-BLR/JonsboD34Mon),
+who worked out the screen's protocol, to [PawnIO](https://pawnio.eu) for the signed driver and modules (LGPL), and to
+[DSEG](https://github.com/keshikan/DSEG) for the seven-segment font (OFL).
+Details are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 Not affiliated with JONSBO.
