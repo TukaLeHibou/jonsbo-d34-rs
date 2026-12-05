@@ -1,6 +1,8 @@
 //! GPU temperature straight from Windows (WDDM 2.4+): the same D3DKMT query Task Manager uses.
-//! Works for NVIDIA, AMD and Intel discrete GPUs without vendor libraries or drivers of our own.
-//! Integrated GPUs usually report no temperature and are skipped.
+//! Works for NVIDIA, AMD and Intel GPUs without vendor libraries or drivers of our own.
+//! Adapters that report no temperature (most older integrated GPUs) are skipped.
+
+use crate::sensors::{Metric, Sensor};
 
 #[derive(Clone)]
 pub struct Adapter {
@@ -47,6 +49,7 @@ windows_targets::link!("gdi32.dll" "system" fn D3DKMTEnumAdapters2(p: *mut EnumA
 windows_targets::link!("gdi32.dll" "system" fn D3DKMTQueryAdapterInfo(p: *mut QueryAdapterInfo) -> i32);
 windows_targets::link!("gdi32.dll" "system" fn D3DKMTCloseAdapter(p: *mut CloseAdapter) -> i32);
 
+const KMTQAITYPE_GETSEGMENTSIZE: i32 = 3;
 const KMTQAITYPE_ADAPTERREGISTRYINFO: i32 = 8;
 const KMTQAITYPE_ADAPTERPERFDATA: i32 = 62;
 
@@ -69,16 +72,45 @@ impl Gpus {
             if D3DKMTEnumAdapters2(&mut e) != 0 {
                 return g;
             }
+            let mut found = Vec::new();
             for info in &infos[..e.count as usize] {
                 g.all_handles.push(info.handle);
                 if read(info.handle).is_nan() {
                     continue;
                 }
-                g.adapters.push(Adapter { handle: info.handle, name: name(info.handle) });
+                found.push((dedicated_memory(info.handle), Adapter { handle: info.handle, name: name(info.handle) }));
             }
+            // Ryzen 7000+ and recent Intel iGPUs report a temperature too: the card with the most dedicated
+            // memory comes first, so it is the default rather than the integrated GPU.
+            found.sort_by(|a, b| b.0.cmp(&a.0));
+            g.adapters = found.into_iter().map(|f| f.1).collect();
         }
         g
     }
+
+    /// One sensor per adapter. Keys use the name (plus a counter for identical cards): stable across runs.
+    pub fn sensors(&self, out: &mut Vec<Sensor>) {
+        for (i, a) in self.adapters.iter().enumerate() {
+            let n = self.adapters[..i].iter().filter(|x| x.name == a.name).count();
+            out.push(Sensor {
+                metric: Metric::GpuTemp,
+                key: format!("gpu:{}#{}", a.name, n),
+                title: a.name.clone(),
+                device: String::new(),
+                value: read(a.handle),
+            });
+        }
+    }
+}
+
+/// D3DKMT_SEGMENTSIZEINFO.DedicatedVideoMemorySize: VRAM for a card, a small carve-out (or 0) for an iGPU.
+fn dedicated_memory(adapter: u32) -> u64 {
+    let mut info = [0u64; 3];
+    let mut q = QueryAdapterInfo { adapter, kind: KMTQAITYPE_GETSEGMENTSIZE, data: info.as_mut_ptr().cast(), size: 24 };
+    if unsafe { D3DKMTQueryAdapterInfo(&mut q) } != 0 {
+        return 0;
+    }
+    info[0]
 }
 
 impl Drop for Gpus {

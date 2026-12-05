@@ -6,7 +6,7 @@
 
 use crate::cpu::Cpu;
 use crate::display::{self, CaseDisplay};
-use crate::gpu::{self, Gpus};
+use crate::gpu::Gpus;
 use crate::sensors::{self, Metric, Sensor, METRICS};
 use crate::settings::Settings;
 use crate::{log_error, pawnio, win};
@@ -290,17 +290,7 @@ fn tick(s: &Shared, st: &mut SensorState) {
 
     let mut all = Vec::new();
     st.cpu.update(&mut all);
-    let gpu_names: Vec<String> = st.gpus.adapters.iter().map(|a| a.name.clone()).collect();
-    for (i, a) in st.gpus.adapters.iter().enumerate() {
-        let n = gpu_names[..i].iter().filter(|x| **x == a.name).count();
-        all.push(Sensor {
-            metric: Metric::GpuTemp,
-            key: format!("gpu:{}#{}", a.name, n),
-            title: a.name.clone(),
-            device: String::new(),
-            value: gpu::read(a.handle),
-        });
-    }
+    st.gpus.sensors(&mut all);
 
     let saved = s.settings.get().sensors;
     let mut values = [f64::NAN; 4];

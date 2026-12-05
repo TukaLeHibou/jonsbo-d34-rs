@@ -4,8 +4,8 @@
 
 use crate::cpu::Cpu;
 use crate::gpu::{self, Gpus};
+use crate::pawnio;
 use crate::sensors::{self, Sensor, METRICS};
-use crate::{pawnio, win};
 use std::io::Write;
 use std::time::Instant;
 
@@ -17,6 +17,7 @@ pub fn run(path: &str) -> i32 {
             return 2;
         }
     };
+    let _ = f.write_all(b"\xEF\xBB\xBF"); // UTF-8 BOM: Notepad and PowerShell 5 read the ° right
     let mut log = |s: String| {
         let _ = writeln!(f, "{s}");
     };
@@ -46,6 +47,7 @@ pub fn run(path: &str) -> i32 {
     std::thread::sleep(std::time::Duration::from_secs(1));
     all.clear();
     cpu.update(&mut all);
+    gpus.sensors(&mut all);
     for s in &all {
         log(format!("  {:<9} {:<26} {:>10.2}   {}", format!("{:?}", s.metric), s.title, s.value, s.key));
     }
@@ -67,9 +69,7 @@ pub fn run(path: &str) -> i32 {
         let t = Instant::now();
         all.clear();
         cpu.update(&mut all);
-        for a in &gpus.adapters {
-            let _ = gpu::read(a.handle);
-        }
+        gpus.sensors(&mut all);
         let v: Vec<f64> = METRICS.iter().map(|m| sensors::resolve(&all, *m, "").map(|s| s.value).unwrap_or(f64::NAN)).collect();
         log(format!(
             "tick {i}: wall {:.1} ms | cpuT={:.1} gpuT={:.1} cpuU={:.1} cpuF={:.0}",
@@ -82,9 +82,13 @@ pub fn run(path: &str) -> i32 {
     }
     let secs = start.elapsed().as_secs_f64();
     let cpu_ms = thread_cpu_ms() - cpu_start;
-    log(format!("cpu: {cpu_ms:.0} ms over {secs:.0} s = {:.2} % of one core", cpu_ms / secs / 10.0));
+    // Thread CPU time advances in scheduler ticks (~15.6 ms), far coarser than one update.
+    log(if cpu_ms <= 0.0 {
+        format!("cpu: below the 15.6 ms thread-timer resolution over {secs:.0} s, so under {:.2} % of one core", 15.6 / secs / 10.0)
+    } else {
+        format!("cpu: {cpu_ms:.0} ms over {secs:.0} s = {:.2} % of one core", cpu_ms / secs / 10.0)
+    });
     log(mem("end"));
-    let _ = win::tick_ms();
     0
 }
 
