@@ -276,9 +276,12 @@ fn sensor_loop(s: &Shared) {
         if !TRIMMED.swap(true, Ordering::SeqCst) {
             win::trim_working_set(); // pages touched only during start-up are handed back once
         }
-        // Read just after each second boundary, in step with the clock on the screen.
-        let ms = win::local_time().wMilliseconds as u64;
-        s.sensor_wake.wait(1000 - ms + 20);
+        // Read just after each interval boundary of the wall clock (each second at 1 s), in step with the
+        // clock on the screen. A change of interval wakes this through poke() and applies at once.
+        let interval = s.settings.get().refresh_ms.max(100) as u64;
+        let t = win::local_time();
+        let ms_of_day = ((t.wHour as u64 * 60 + t.wMinute as u64) * 60 + t.wSecond as u64) * 1000 + t.wMilliseconds as u64;
+        s.sensor_wake.wait(interval - ms_of_day % interval + 20);
     }
 }
 

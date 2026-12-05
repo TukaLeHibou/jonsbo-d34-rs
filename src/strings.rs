@@ -45,6 +45,12 @@ pub fn show_on_screen() -> &'static str {
 pub fn fahrenheit() -> &'static str {
     t("Фаренгейты", "Fahrenheit", "Fahrenheit")
 }
+pub fn refresh_rate() -> &'static str {
+    t("Обновление", "Refresh", "Rafraîchissement")
+}
+pub fn decimal_separator() -> &'static str {
+    t(",", ".", ",")
+}
 pub fn exit() -> &'static str {
     t("Выход", "Exit", "Quitter")
 }

@@ -17,8 +17,15 @@ pub struct Data {
     pub autostart_exe: String,
     pub dark: bool,
     pub lang: u8,
+    /// How often the sensors are read, one of REFRESH_CHOICES.
+    pub refresh_ms: u32,
     pub first_run: bool,
 }
+
+/// Sensor refresh intervals offered in the tray menu. The screen itself is fed every 250 ms whatever
+/// this is (it blanks after ~1 s without a packet); this only sets how fresh the values are.
+pub const REFRESH_CHOICES: [u32; 5] = [250, 500, 1000, 2000, 5000];
+pub const DEFAULT_REFRESH_MS: u32 = 1000;
 
 pub struct Settings {
     data: Mutex<Data>,
@@ -53,6 +60,7 @@ impl Settings {
             autostart_exe: String::new(),
             dark: true,
             lang: strings::system_default(),
+            refresh_ms: DEFAULT_REFRESH_MS,
             first_run: false,
         };
         match std::fs::read_to_string(file()) {
@@ -71,6 +79,9 @@ impl Settings {
                         "AutostartExe" => d.autostart_exe = value.into(),
                         "Theme" => d.dark = value != "light",
                         "Language" => d.lang = strings::from_code(value),
+                        "RefreshMs" => {
+                            d.refresh_ms = value.parse().ok().filter(|v| REFRESH_CHOICES.contains(v)).unwrap_or(DEFAULT_REFRESH_MS)
+                        }
                         _ => {}
                     }
                 }
@@ -96,7 +107,7 @@ impl Settings {
         let _guard = self.saving.lock().unwrap();
         let d = self.get();
         let text = format!(
-            "CpuTemp={}\nGpuTemp={}\nCpuUsage={}\nCpuFreq={}\nFahrenheit={}\nScreenOn={}\nAutostart={}\nAutostartExe={}\nTheme={}\nLanguage={}\n",
+            "CpuTemp={}\nGpuTemp={}\nCpuUsage={}\nCpuFreq={}\nFahrenheit={}\nScreenOn={}\nAutostart={}\nAutostartExe={}\nTheme={}\nLanguage={}\nRefreshMs={}\n",
             d.sensors[0],
             d.sensors[1],
             d.sensors[2],
@@ -106,7 +117,8 @@ impl Settings {
             d.autostart as u8,
             d.autostart_exe,
             if d.dark { "dark" } else { "light" },
-            strings::code(d.lang)
+            strings::code(d.lang),
+            d.refresh_ms
         );
         // Write a temp file and swap it in, so a crash or power loss mid-write can't leave an empty ini.
         let _ = std::fs::create_dir_all(dir());

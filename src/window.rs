@@ -33,11 +33,24 @@ const ID_METRIC: i32 = 10;
 const ID_UNIT: i32 = 20;
 const ID_AUTOSTART: i32 = 21;
 const ID_SCREEN: i32 = 22;
+const ID_REFRESH: i32 = 23;
 const ID_GEAR: i32 = 30;
 
 /// Focus order: the four values, the toggles, quit, then the header buttons. Gears repeat the values.
-const FOCUS_ORDER: [i32; 11] =
-    [ID_METRIC, ID_METRIC + 1, ID_METRIC + 2, ID_METRIC + 3, ID_UNIT, ID_AUTOSTART, ID_SCREEN, ID_QUIT, ID_LANGUAGE, ID_THEME, ID_MINIMIZE];
+const FOCUS_ORDER: [i32; 12] = [
+    ID_METRIC,
+    ID_METRIC + 1,
+    ID_METRIC + 2,
+    ID_METRIC + 3,
+    ID_UNIT,
+    ID_AUTOSTART,
+    ID_SCREEN,
+    ID_REFRESH,
+    ID_QUIT,
+    ID_LANGUAGE,
+    ID_THEME,
+    ID_MINIMIZE,
+];
 
 // Segoe Fluent Icons / MDL2 Assets glyphs
 const GLYPH_SUN: &str = "\u{E706}";
@@ -45,6 +58,7 @@ const GLYPH_MOON: &str = "\u{E708}";
 const GLYPH_MINIMIZE: &str = "\u{E921}";
 const GLYPH_GEAR: &str = "\u{E713}";
 const GLYPH_POWER: &str = "\u{E7E8}";
+const GLYPH_REFRESH: &str = "\u{E72C}";
 
 const CLASS: &str = "JonsboD34MonRS.Window";
 static SEGMENT_FONT: &[u8] = include_bytes!("../assets/DSEG7Classic-Bold.ttf");
@@ -397,6 +411,27 @@ fn activate(h: HWND, id: i32) {
             shared.poke();
         }
         ID_AUTOSTART => toggle_autostart(h),
+        ID_REFRESH => {
+            // The same choices as the tray submenu, opening upwards from the button.
+            if let Some(r) = hit_rect(id) {
+                let z = zoom(h);
+                let mut pt = POINT { x: (r.x * z) as i32, y: (r.y * z) as i32 };
+                unsafe {
+                    ClientToScreen(h, &mut pt);
+                    let menu = tray::refresh_menu(settings.get().refresh_ms);
+                    let cmd = TrackPopupMenuEx(
+                        menu,
+                        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_LEFTALIGN,
+                        pt.x,
+                        pt.y,
+                        h,
+                        std::ptr::null(),
+                    );
+                    DestroyMenu(menu);
+                    tray::apply_refresh(cmd as usize);
+                }
+            }
+        }
         _ if (ID_METRIC..ID_METRIC + 4).contains(&id) => {
             if let Some(r) = hit_rect(id) {
                 sensor_menu(h, METRICS[(id - ID_METRIC) as usize], r.x, r.bottom(), false);
@@ -591,7 +626,16 @@ fn draw(s: &mut State, g: &Gfx, h: HWND, cw: i32, ch: i32) {
 
     // Footer toggles
     g.line(t.border, 1.0, 20.0, 492.0, W - 20.0, 492.0);
-    p.pills(508.0, &[(ID_UNIT, u, true), (ID_AUTOSTART, L::autostart(), st.autostart), (ID_SCREEN, L::screen(), st.screen_on)]);
+    let refresh = tray::refresh_label(st.refresh_ms);
+    p.pills(
+        508.0,
+        &[
+            (ID_UNIT, None, u, true),
+            (ID_AUTOSTART, None, L::autostart(), st.autostart),
+            (ID_SCREEN, None, L::screen(), st.screen_on),
+            (ID_REFRESH, Some(GLYPH_REFRESH), &refresh, false),
+        ],
+    );
     p.quit_button(548.0);
 
     if s.keyboard && s.focus >= 0 {
@@ -716,18 +760,30 @@ impl Painter<'_> {
         self.g.text(&self.f.pill, text, c, r.x + 12.0 + gw + gap, y + (h - self.f.pill.height) / 2.0 + 1.0);
     }
 
-    fn pills(&mut self, y: f32, pills: &[(i32, &str, bool)]) {
-        let (pad, gap, h) = (10.0, 6.0, 26.0);
-        let widths: Vec<f32> = pills.iter().map(|p| self.g.measure(&self.f.pill, p.1).0 + pad * 2.0).collect();
+    /// A row of toggles: (id, optional icon glyph, text, on).
+    fn pills(&mut self, y: f32, pills: &[(i32, Option<&str>, &str, bool)]) {
+        let (gap, h, icon_gap) = (6.0, 26.0, 4.0);
+        let glyph_w = |s: &Self, g: Option<&str>| g.map(|g| s.g.measure(&s.f.glyph, g).0 + icon_gap).unwrap_or(0.0);
+        let content: Vec<f32> = pills.iter().map(|p| glyph_w(self, p.1) + self.g.measure(&self.f.pill, p.2).0).collect();
+        // Padding shrinks if a long translation would push the row past the edges.
+        let free = W - 24.0 - content.iter().sum::<f32>() - gap * (pills.len() - 1) as f32;
+        let pad = (free / (2 * pills.len()) as f32).clamp(4.0, 10.0);
+        let widths: Vec<f32> = content.iter().map(|c| c + pad * 2.0).collect();
         let mut x = (W - widths.iter().sum::<f32>() - gap * (pills.len() - 1) as f32) / 2.0;
-        for (i, &(id, text, on)) in pills.iter().enumerate() {
+        for (i, &(id, glyph, text, on)) in pills.iter().enumerate() {
             let r = Rect::new(x, y, widths[i], h);
             self.hits.push((r, id));
             if self.hover == id {
                 self.g.fill_round(self.t.hover, r, 7.0);
             }
             self.g.draw_round(if on { self.t.accent } else { self.t.border }, 1.0, r, 7.0);
-            self.g.text(&self.f.pill, text, if on { self.t.accent } else { self.t.dim }, x + pad, y + (h - self.f.pill.height) / 2.0 + 1.0);
+            let color = if on { self.t.accent } else { self.t.dim };
+            let mut tx = x + pad;
+            if let Some(g) = glyph {
+                self.g.text(&self.f.glyph, g, color, tx, y + (h - self.f.glyph.height) / 2.0 + 1.0);
+                tx += glyph_w(self, Some(g));
+            }
+            self.g.text(&self.f.pill, text, color, tx, y + (h - self.f.pill.height) / 2.0 + 1.0);
             x += widths[i] + gap;
         }
     }

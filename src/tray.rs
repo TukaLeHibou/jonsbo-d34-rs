@@ -1,7 +1,7 @@
 //! Tray icon + menu, and the UI thread's message loop. The window is created on demand and freed when closed.
 
 use crate::monitor::{Monitor, Shared};
-use crate::settings::{autostart, Settings};
+use crate::settings::{autostart, Settings, REFRESH_CHOICES};
 use crate::{strings as L, theme, win, window, APP_NAME};
 use std::ptr::null_mut;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -22,6 +22,7 @@ const CMD_OPEN: usize = 1;
 const CMD_SCREEN: usize = 2;
 const CMD_UNIT: usize = 3;
 const CMD_EXIT: usize = 4;
+const CMD_REFRESH: usize = 100;
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static MONITOR: Mutex<Option<Monitor>> = Mutex::new(None);
@@ -175,6 +176,10 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
         add(MF_STRING, CMD_OPEN, L::open());
         add(MF_STRING | check(st.screen_on), CMD_SCREEN, L::show_on_screen());
         add(MF_STRING | check(st.fahrenheit), CMD_UNIT, L::fahrenheit());
+
+        let title = win::wide(&format!("{}: {}", L::refresh_rate(), refresh_label(st.refresh_ms)));
+        AppendMenuW(menu, MF_POPUP, refresh_menu(st.refresh_ms) as usize, title.as_ptr());
+
         add(MF_SEPARATOR, 0, "");
         add(MF_STRING, CMD_EXIT, L::exit());
         SetMenuDefaultItem(menu, CMD_OPEN as u32, 0);
@@ -182,7 +187,7 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
         SetForegroundWindow(h);
         let cmd = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, x, y, h, std::ptr::null()) as usize;
         PostMessageW(h, WM_NULL, 0, 0);
-        DestroyMenu(menu);
+        DestroyMenu(menu); // also destroys the submenu
         let shared = shared();
         match cmd {
             CMD_OPEN => window::show(),
@@ -197,8 +202,49 @@ fn tray_menu(h: HWND, x: i32, y: i32) {
                 window::invalidate();
             }
             CMD_EXIT => exit(h),
-            _ => {}
+            c => {
+                if apply_refresh(c) {
+                    window::invalidate();
+                }
+            }
         }
+    }
+}
+
+/// The refresh rate choices as a popup menu, the current one marked with a radio dot.
+/// Used as the tray submenu and by the window's refresh button.
+pub fn refresh_menu(current_ms: u32) -> HMENU {
+    unsafe {
+        let m = CreatePopupMenu();
+        for (i, &ms) in REFRESH_CHOICES.iter().enumerate() {
+            let w = win::wide(&refresh_label(ms));
+            AppendMenuW(m, MF_STRING, CMD_REFRESH + i, w.as_ptr());
+        }
+        if let Some(i) = REFRESH_CHOICES.iter().position(|&ms| ms == current_ms) {
+            let (first, last) = (CMD_REFRESH as u32, (CMD_REFRESH + REFRESH_CHOICES.len() - 1) as u32);
+            CheckMenuRadioItem(m, first, last, first + i as u32, MF_BYCOMMAND);
+        }
+        m
+    }
+}
+
+/// Applies a command picked from refresh_menu; false if it wasn't one of its items.
+pub fn apply_refresh(cmd: usize) -> bool {
+    if !(CMD_REFRESH..CMD_REFRESH + REFRESH_CHOICES.len()).contains(&cmd) {
+        return false;
+    }
+    let ms = REFRESH_CHOICES[cmd - CMD_REFRESH];
+    shared().settings.update(|d| d.refresh_ms = ms);
+    shared().poke();
+    true
+}
+
+/// "250 ms", "0,5 s" style labels.
+pub fn refresh_label(ms: u32) -> String {
+    match ms {
+        ms if ms < 500 => format!("{ms} ms"),
+        ms if ms % 1000 == 0 => format!("{} s", ms / 1000),
+        ms => format!("{} s", ms as f64 / 1000.0).replace('.', L::decimal_separator()),
     }
 }
 
