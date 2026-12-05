@@ -1,0 +1,13 @@
+Package: jonsbo-d34-rs
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Tuka <103898347+TukaLeHibou@users.noreply.github.com>
+Section: utils
+Priority: optional
+Installed-Size: @SIZE@
+Depends: systemd
+Homepage: https://github.com/TukaLeHibou/jonsbo-d34-rs
+Description: drives the JONSBO D34 case screen
+ Feeds the front screen of the JONSBO D34 case with the time, CPU and GPU
+ temperature, CPU load and CPU clock, from a small systemd service.
+ Sensors come from the kernel (hwmon, /proc, cpufreq) and nvidia-smi.

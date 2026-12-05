@@ -2,6 +2,7 @@
 //! Talks to it through the standard Windows HID stack, no vendor USB library needed.
 
 use crate::monitor::Snapshot;
+use crate::protocol::{self, Clock, Reading};
 use crate::win::{self, Handle};
 use std::ptr::null_mut;
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -161,96 +162,20 @@ impl Drop for CaseDisplay {
     }
 }
 
-// ---- Protocol -------------------------------------------------------------------------------
+// ---- Protocol (shared with Linux, in protocol.rs) --------------------------------------------
 
-/// Data packet: [0x00, 0x01, 0x02, v0..v32]. The D34 shows the clock (v22..v29), CPU temp (v0, v1, unit v2),
-/// CPU usage (v3), CPU clock in MHz split into hundreds/remainder (v6, v7) and GPU temp (v10, v11, unit v12).
-/// Fields it doesn't show (power, voltage, fans, RAM) are left at zero.
 pub fn build_packet(d: &mut [u8; 64], s: &Snapshot, t: &SYSTEMTIME, fahrenheit: bool) {
-    d.fill(0);
-    d[1] = 1;
-    d[2] = 2;
-    let v = &mut d[3..];
-    put_temp(v, 0, s.cpu_temp, fahrenheit);
-    v[3] = byte(s.cpu_usage.round());
-    if !s.cpu_freq_mhz.is_nan() {
-        let mhz = s.cpu_freq_mhz as i64;
-        v[6] = byte((mhz / 100) as f64);
-        v[7] = byte((mhz % 100) as f64);
-    }
-    put_temp(v, 10, s.gpu_temp, fahrenheit);
-    v[22] = byte((t.wYear / 100) as f64);
-    v[23] = byte((t.wYear % 100) as f64);
-    v[24] = t.wMonth as u8;
-    v[25] = t.wDay as u8;
-    v[26] = t.wHour as u8;
-    v[27] = t.wMinute as u8;
-    v[28] = t.wSecond as u8;
-    v[29] = t.wDayOfWeek as u8;
+    let r = Reading { cpu_temp: s.cpu_temp, gpu_temp: s.gpu_temp, cpu_usage: s.cpu_usage, cpu_freq_mhz: s.cpu_freq_mhz };
+    let c = Clock {
+        year: t.wYear,
+        month: t.wMonth as u8,
+        day: t.wDay as u8,
+        hour: t.wHour as u8,
+        minute: t.wMinute as u8,
+        second: t.wSecond as u8,
+        weekday: t.wDayOfWeek as u8,
+    };
+    protocol::build_packet(d, &r, &c, fahrenheit);
 }
 
-/// The command the vendor app sends on exit (screen goes to its idle state).
-pub fn build_off_packet(d: &mut [u8; 64]) {
-    d.fill(0);
-    d[1] = 0x0F;
-}
-
-fn put_temp(v: &mut [u8], at: usize, celsius: f64, fahrenheit: bool) {
-    v[at + 2] = fahrenheit as u8;
-    if celsius.is_nan() {
-        return;
-    }
-    let t = if fahrenheit { celsius * 1.8 + 32.0 } else { celsius };
-    let whole = t.floor();
-    v[at] = byte(whole);
-    v[at + 1] = byte(((t - whole) * 100.0).round().min(99.0));
-}
-
-fn byte(x: f64) -> u8 {
-    if x.is_nan() {
-        0
-    } else {
-        x.clamp(0.0, 255.0) as u8
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn snap() -> Snapshot {
-        Snapshot { cpu_temp: 61.25, gpu_temp: 45.5, cpu_usage: 12.6, cpu_freq_mhz: 4851.0, ..Snapshot::starting() }
-    }
-
-    #[test]
-    fn packet_layout_matches_the_vendor_protocol() {
-        let mut p = [0u8; 64];
-        let t = SYSTEMTIME { wYear: 2026, wMonth: 12, wDayOfWeek: 6, wDay: 5, wHour: 17, wMinute: 42, wSecond: 9, wMilliseconds: 0 };
-        build_packet(&mut p, &snap(), &t, false);
-        assert_eq!(&p[..3], &[0, 1, 2]);
-        let v = &p[3..];
-        assert_eq!((v[0], v[1], v[2]), (61, 25, 0));
-        assert_eq!(v[3], 13);
-        assert_eq!((v[6], v[7]), (48, 51));
-        assert_eq!((v[10], v[11], v[12]), (45, 50, 0));
-        assert_eq!(&v[22..30], &[20, 26, 12, 5, 17, 42, 9, 6]);
-    }
-
-    #[test]
-    fn fahrenheit_and_missing_values() {
-        let mut p = [0u8; 64];
-        let s = Snapshot { cpu_temp: 100.0, gpu_temp: f64::NAN, ..snap() };
-        build_packet(&mut p, &s, &unsafe { std::mem::zeroed() }, true);
-        let v = &p[3..];
-        assert_eq!((v[0], v[1], v[2]), (212, 0, 1));
-        assert_eq!((v[10], v[11], v[12]), (0, 0, 1));
-    }
-
-    #[test]
-    fn off_packet() {
-        let mut p = [0xAAu8; 64];
-        build_off_packet(&mut p);
-        assert_eq!(p[1], 0x0F);
-        assert!(p.iter().enumerate().all(|(i, b)| i == 1 || *b == 0));
-    }
-}
+pub use protocol::build_off_packet;

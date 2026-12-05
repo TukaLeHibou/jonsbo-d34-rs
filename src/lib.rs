@@ -1,24 +1,43 @@
-//! Jonsbo D34 Mon RS: drives the JONSBO D34 case screen (clock, CPU/GPU temperature, CPU load and clock)
-//! from the tray, with a window that mirrors the screen.
+//! Jonsbo D34 Mon RS: drives the JONSBO D34 case screen (clock, CPU/GPU temperature, CPU load and clock).
+//! Windows: a tray app with a window that mirrors the screen. Linux: a systemd service.
 
-pub mod cpu;
-pub mod display;
-pub mod gdip;
-pub mod gpu;
-pub mod monitor;
-pub mod pawnio;
-pub mod probe;
+pub mod protocol;
 pub mod sensors;
+
+#[cfg(windows)]
+pub mod cpu;
+#[cfg(windows)]
+pub mod display;
+#[cfg(windows)]
+pub mod gdip;
+#[cfg(windows)]
+pub mod gpu;
+#[cfg(windows)]
+pub mod monitor;
+#[cfg(windows)]
+pub mod pawnio;
+#[cfg(windows)]
+pub mod probe;
+#[cfg(windows)]
 pub mod settings;
+#[cfg(windows)]
 pub mod strings;
+#[cfg(windows)]
 pub mod theme;
+#[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
 pub mod window;
+
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 pub const APP_NAME: &str = "Jonsbo D34 Mon RS";
 
 /// Appends to error.log next to settings.ini; starts over once it passes 256 KB.
+#[cfg(windows)]
 pub fn log_error(text: &str) {
     let dir = settings::dir();
     let file = dir.join("error.log");

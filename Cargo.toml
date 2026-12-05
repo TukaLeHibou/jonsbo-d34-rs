@@ -1,20 +1,20 @@
 [package]
 name = "jonsbo-d34-rs"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
-description = "Drives the JONSBO D34 case screen: clock, CPU and GPU temperature, CPU load and clock"
+description = "Drives the JONSBO D34 case screen (clock, CPU and GPU temperature, CPU load and clock) on Windows and Linux"
 license = "MIT"
 build = "build.rs"
 
 [[bin]]
 name = "jonsbo-d34-rs"
 path = "src/main.rs"
-test = false  # the exe embeds a requireAdministrator manifest: tests live in the library
+test = false  # the Windows exe embeds a requireAdministrator manifest: tests live in the library
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 windows-targets = "0.52"
 
-[dependencies.windows-sys]
+[target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.59"
 features = [
     "Win32_Foundation",
@@ -42,6 +42,9 @@ features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Controls",
 ]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [profile.release]
 opt-level = "s"

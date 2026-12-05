@@ -1,9 +1,11 @@
-# Builds Jonsbo D34 Mon RS and its installers. Everything it needs lands in .toolchain\ next to this script:
+# Builds Jonsbo D34 Mon RS for Windows and Linux. Everything it needs lands in .toolchain\ next to this script:
 # nothing is installed on the PC, nothing goes to the user profile. Delete .toolchain\ to undo it all.
-#   powershell -ExecutionPolicy Bypass -File build.ps1 [-SkipInstaller]
-# Output: dist\ - JonsboD34MonRS.<version>.<fr|en|ru>.msi, .portable.zip and SHA256SUMS.txt.
+#   powershell -ExecutionPolicy Bypass -File build.ps1 [-SkipInstaller] [-SkipLinux]
+# Output: dist\ - JonsboD34MonRS.<version>.<fr|en|ru>.msi, .portable.zip,
+#         jonsbo-d34-rs_<version>_amd64.deb, jonsbo-d34-rs-<version>-linux-x86_64.tar.gz and SHA256SUMS.txt.
 # Needs: Windows 10/11 x64 and, for the MSI only, a .NET SDK 8+ (dotnet) already on the PC.
-param([switch]$SkipInstaller)
+# The Linux build is a static musl binary, linked by Rust's own rust-lld: no Linux toolchain needed.
+param([switch]$SkipInstaller, [switch]$SkipLinux)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -15,7 +17,9 @@ $dist = Join-Path $root 'dist'
 $rustVersion = '1.100.1'
 $rustUrl = "https://static.rust-lang.org/dist/2026-11-27/rust-$rustVersion-x86_64-pc-windows-gnu.tar.gz"
 $rustSha = 'e1769cee5abab191c2c223364aecdae4a61fb79110cc7463713d1dd4062e4cb6'
-$pawnUrl = 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'
+$muslUrl = "https://static.rust-lang.org/dist/2026-11-27/rust-std-$rustVersion-x86_64-unknown-linux-musl.tar.gz"
+$muslSha = '5cd530036c54266a16d25ced0bc4ee3e7ceb8fafddff22086b353f9542339673'
+$pawnUrl ='https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe'
 $pawnSha = '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032'
 
 function Get-Pinned($url, $file, $sha) {
@@ -45,6 +49,19 @@ if (-not (Test-Path "$rust\bin\cargo.exe")) {
 }
 $env:CARGO_HOME = Join-Path $tc 'cargo-home'
 $env:PATH = "$rust\bin;$env:PATH"
+# Linux target: just its standard library (with musl's libc and crt objects inside).
+if (-not $SkipLinux -and -not (Test-Path "$rust\lib\rustlib\x86_64-unknown-linux-musl")) {
+    $tgz = Join-Path $tc 'dl\rust-std-musl.tar.gz'
+    Get-Pinned $muslUrl $tgz $muslSha
+    $unpack = Join-Path $tc 'dl\unpack-musl'
+    if (Test-Path $unpack) { Remove-Item $unpack -Recurse -Force }
+    New-Item -ItemType Directory -Force $unpack | Out-Null
+    tar -xzf $tgz -C $unpack
+    if ($LASTEXITCODE) { throw 'musl target unpack failed' }
+    Copy-Item "$unpack\rust-std-$rustVersion-x86_64-unknown-linux-musl\rust-std-x86_64-unknown-linux-musl\lib\rustlib\x86_64-unknown-linux-musl" "$rust\lib\rustlib\" -Recurse -Force
+    Remove-Item $unpack -Recurse -Force
+}
+$env:CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = 'rust-lld'
 
 # 2. PawnIO's official signed setup, shipped in the MSI and the portable zip.
 $redist = Join-Path $tc 'redist'
@@ -58,7 +75,12 @@ try {
     if ($LASTEXITCODE) { throw 'tests failed' }
     cargo build --release
     if ($LASTEXITCODE) { throw 'cargo build failed' }
+    if (-not $SkipLinux) {
+        cargo build --release --target x86_64-unknown-linux-musl
+        if ($LASTEXITCODE) { throw 'cargo build (Linux) failed' }
+    }
 } finally { Pop-Location }
+$targetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $app = if ($env:CARGO_TARGET_DIR) { Join-Path $env:CARGO_TARGET_DIR 'release' } else { Join-Path $root 'target\release' }
 New-Item -ItemType Directory -Force $dist | Out-Null
 Get-ChildItem $dist -File | Remove-Item
@@ -113,8 +135,89 @@ Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 Copy-Item "$root\vendor\pawnio-modules\COPYING" "$stage\PawnIO-Modules-LICENSE.txt"
 Compress-Archive -Path $stage -DestinationPath (Join-Path $dist "JonsboD34MonRS.$version.portable.zip") -CompressionLevel Optimal
 
-# 6. Checksums for the release page.
-Get-ChildItem $dist -File | Where-Object { $_.Extension -in '.msi', '.zip' } | ForEach-Object {
+# 6. Linux: the static binary in a .tar.gz (with install.sh) and a .deb. Both are assembled here: Windows' own
+#    tar.exe (libarchive) writes the archives from mtree lists, which carry the Unix modes and root ownership.
+if (-not $SkipLinux) {
+    $bsdtar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    $linBin = Join-Path $targetDir 'x86_64-unknown-linux-musl\release\jonsbo-d34-rs'
+    $pk = Join-Path $root 'packaging\linux'
+    $work = Join-Path $tc 'stage-linux'
+    if (Test-Path $work) { Remove-Item $work -Recurse -Force }
+    New-Item -ItemType Directory -Force $work | Out-Null
+    $lf = { param($text, $file) [IO.File]::WriteAllText($file, ($text -replace "`r`n", "`n"), [Text.UTF8Encoding]::new($false)) }
+    # entries: @(path in archive, mode, source file or $null for a directory)
+    $archive = {
+        param($entries, $out)
+        $esc = { param($p) ($p -replace '\\', '/') -replace ' ', '\040' }
+        $lines = @('#mtree')
+        $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+        foreach ($e in $entries) {
+            if ($e[2]) { $lines += "$(& $esc $e[0]) type=file mode=$($e[1]) uid=0 gid=0 uname=root gname=root contents=$(& $esc $e[2])" }
+            else { $lines += "$(& $esc $e[0]) type=dir mode=$($e[1]) uid=0 gid=0 uname=root gname=root time=$now.0" }
+        }
+        $spec = "$out.mtree"
+        # The final newline matters: libarchive drops an mtree line without one.
+        & $lf (($lines -join "`n") + "`n") $spec
+        & $bsdtar -czf $out "@$spec"
+        if ($LASTEXITCODE) { throw "tar failed for $out" }
+        Remove-Item $spec
+    }
+
+    # The tarball, for any distribution with systemd.
+    $tgzName = "jonsbo-d34-rs-$version-linux-x86_64"
+    $t = "./$tgzName"
+    & $archive @(
+        @($t, '0755', $null),
+        @("$t/jonsbo-d34-rs", '0755', $linBin),
+        @("$t/install.sh", '0755', "$pk\install.sh"),
+        @("$t/uninstall.sh", '0755', "$pk\uninstall.sh"),
+        @("$t/jonsbo-d34-rs.service", '0644', "$pk\jonsbo-d34-rs.service"),
+        @("$t/jonsbo-d34-rs.conf", '0644', "$pk\jonsbo-d34-rs.conf"),
+        @("$t/README.txt", '0644', "$pk\README.txt"),
+        @("$t/LICENSE", '0644', "$root\LICENSE")
+    ) (Join-Path $dist "$tgzName.tar.gz")
+
+    # The .deb: an ar archive of debian-binary, control.tar.gz and data.tar.gz, in that order.
+    $data = @(
+        @('.', '0755', $null), @('./usr', '0755', $null), @('./usr/bin', '0755', $null),
+        @('./usr/bin/jonsbo-d34-rs', '0755', $linBin),
+        @('./usr/lib', '0755', $null), @('./usr/lib/systemd', '0755', $null), @('./usr/lib/systemd/system', '0755', $null),
+        @('./usr/lib/systemd/system/jonsbo-d34-rs.service', '0644', "$pk\jonsbo-d34-rs.service"),
+        @('./etc', '0755', $null), @('./etc/jonsbo-d34-rs.conf', '0644', "$pk\jonsbo-d34-rs.conf"),
+        @('./usr/share', '0755', $null), @('./usr/share/doc', '0755', $null), @('./usr/share/doc/jonsbo-d34-rs', '0755', $null),
+        @('./usr/share/doc/jonsbo-d34-rs/copyright', '0644', "$root\LICENSE"),
+        @('./usr/share/doc/jonsbo-d34-rs/README.txt', '0644', "$pk\README.txt")
+    )
+    $kib = [Math]::Ceiling((($data | Where-Object { $_[2] } | ForEach-Object { (Get-Item $_[2]).Length }) | Measure-Object -Sum).Sum / 1024)
+    $control = [IO.File]::ReadAllText("$pk\deb\control").Replace('@VERSION@', $version).Replace('@SIZE@', "$kib")
+    & $lf $control "$work\control"
+    & $archive @(
+        @('.', '0755', $null),
+        @('./control', '0644', "$work\control"),
+        @('./conffiles', '0644', "$pk\deb\conffiles"),
+        @('./postinst', '0755', "$pk\deb\postinst"),
+        @('./prerm', '0755', "$pk\deb\prerm"),
+        @('./postrm', '0755', "$pk\deb\postrm")
+    ) "$work\control.tar.gz"
+    & $archive $data "$work\data.tar.gz"
+    & $lf "2.0`n" "$work\debian-binary"
+
+    $deb = [IO.File]::Create((Join-Path $dist "jonsbo-d34-rs_$($version)_amd64.deb"))
+    try {
+        $put = { param($s) $b = [Text.Encoding]::ASCII.GetBytes($s); $deb.Write($b, 0, $b.Length) }
+        & $put "!<arch>`n"
+        foreach ($m in 'debian-binary', 'control.tar.gz', 'data.tar.gz') {
+            $bytes = [IO.File]::ReadAllBytes("$work\$m")
+            # name(16) mtime(12) uid(6) gid(6) mode(8) size(10) then the 2-byte magic "`" + LF
+            & $put ($m.PadRight(16) + '0'.PadRight(12) + '0'.PadRight(6) + '0'.PadRight(6) + '100644'.PadRight(8) + "$($bytes.Length)".PadRight(10) + [char]0x60 + "`n")
+            $deb.Write($bytes, 0, $bytes.Length)
+            if ($bytes.Length % 2) { & $put "`n" }
+        }
+    } finally { $deb.Close() }
+}
+
+# 7. Checksums for the release page.
+Get-ChildItem $dist -File | Where-Object { $_.Extension -in '.msi', '.zip', '.deb', '.gz' } | ForEach-Object {
     "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
 } | Set-Content (Join-Path $dist 'SHA256SUMS.txt') -Encoding ASCII
 Get-ChildItem $dist

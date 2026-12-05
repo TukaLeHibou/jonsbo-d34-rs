@@ -6,6 +6,7 @@
 
 [![Release](https://img.shields.io/github/v/release/TukaLeHibou/jonsbo-d34-rs?label=release)](../../releases/latest)
 ![Windows 10/11 x64](https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078D4)
+![Linux x86_64](https://img.shields.io/badge/Linux-x86__64-FCC624?logo=linux&logoColor=black)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-B7410E)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -17,6 +18,7 @@ The D34's front screen shows the time, CPU temperature, GPU temperature, CPU loa
 while an app on the PC feeds it. JONSBO's own *PC Monitor All* does that for 15 to 19 % of a CPU core,
 72 MB of RAM and a handle leak, and Windows Defender flags it.
 This is a lightweight replacement written in Rust, with no .NET and no sensor library.
+It runs on **Windows** (tray app with a window) and **Linux** (a small systemd service, [see below](#linux)).
 
 > 💡 **Inspired by [perseval-BLR/JonsboD34Mon](https://github.com/perseval-BLR/JonsboD34Mon)** by
 > [@perseval-BLR](https://github.com/perseval-BLR), the C# app that first freed the D34 from PC Monitor All
@@ -44,7 +46,7 @@ This is a lightweight replacement written in Rust, with no .NET and no sensor li
 - 🌍 English, French, Russian · °C / °F · dark or light frame.
 - 🚀 **Autostart without a UAC prompt** (through a scheduled task), and a **portable** mode if you'd rather not install.
 
-## Install
+## Install on Windows
 
 1. Grab the `.msi` for your language from the [latest release](../../releases/latest)
    (or the portable `.zip`).
@@ -55,7 +57,7 @@ This is a lightweight replacement written in Rust, with no .NET and no sensor li
 Check your download against `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\JonsboD34MonRS.1.0.0.en.msi -Algorithm SHA256
+Get-FileHash .\JonsboD34MonRS.1.1.0.en.msi -Algorithm SHA256
 ```
 
 You need:
@@ -66,7 +68,7 @@ You need:
 - for CPU temperature and clock: AMD Ryzen / Threadripper (Zen 1 to Zen 5) or Intel Core.
   Other CPUs still get the load, the Windows clock and the GPU temperature.
 
-## Using it
+## Using it on Windows
 
 - **Click** the tray icon to open the window. **Right-click** it for the quick menu (screen on/off, °F, refresh rate, quit).
 - **Click a value** in the window to choose which sensor feeds it.
@@ -82,11 +84,66 @@ You need:
 
 On Ryzen, `Core (Tctl/Tdie)` is the sensor the BIOS fan curves follow.
 
+## Linux
+
+On Linux it's a small **systemd service** with no window: one static binary (x86_64, any distribution),
+**~0.1 % of a core and under 1 MB of RAM**. No library, no driver to add: everything comes from the kernel.
+
+| Value | Where it comes from |
+|---|---|
+| CPU temp. | hwmon `k10temp` / `zenpower` (AMD: Tctl, each CCD, CCD max / average) or `coretemp` (Intel: package, each core, core max) |
+| GPU temp. | hwmon `amdgpu` / `radeon` / `nouveau` / `xe` / `i915`; NVIDIA (proprietary driver) through `nvidia-smi`, kept running in its own loop mode |
+| CPU usage | `/proc/stat`: total or busiest core |
+| CPU freq. | cpufreq: fastest core (default), average, or each CPU |
+
+**Debian, Ubuntu, Mint, Pop!_OS...**: download `jonsbo-d34-rs_1.1.0_amd64.deb` from the
+[latest release](../../releases/latest), then:
+
+```sh
+sudo apt install ./jonsbo-d34-rs_1.1.0_amd64.deb
+```
+
+**Any other distribution with systemd** (Fedora, Arch, openSUSE...): take the `.tar.gz`, then:
+
+```sh
+tar -xzf jonsbo-d34-rs-1.1.0-linux-x86_64.tar.gz
+sudo ./jonsbo-d34-rs-1.1.0-linux-x86_64/install.sh      # uninstall.sh [--purge] removes it
+```
+
+The service starts right away and at every boot. Then:
+
+```sh
+jonsbo-d34-rs probe                  # every sensor with its key and value, * = shown on the screen
+sudoedit /etc/jonsbo-d34-rs.conf     # sensors, °F, refresh rate: applied within a second, no restart
+journalctl -u jonsbo-d34-rs          # log: screen connected / disconnected
+```
+
+```ini
+# /etc/jonsbo-d34-rs.conf
+# A sensor key from 'probe' for each value; empty = automatic.
+CpuTemp=cpu:ccd1
+GpuTemp=
+CpuUsage=
+CpuFreq=
+Fahrenheit=0
+# 0 = screen off, the service keeps running.
+ScreenOn=1
+# 250 to 10000 ms.
+RefreshMs=1000
+```
+
+The service runs as root, because the screen's `/dev/hidrawN` belongs to root, but systemd's sandboxing takes away
+every capability, the network and write access to the system. Stopping it blanks the screen.
+
+> Tested on Debian 13 (sensors, service, packages). Driving a real D34 screen from Linux hasn't been tested yet:
+> if you try it, please open an [issue](../../issues) to say whether it works.
+
 ## Something wrong?
 
-From an admin prompt, `jonsbo-d34-rs.exe --probe probe.txt` writes every sensor it finds, the defaults it would
-pick and how long a refresh takes. Errors go to `%APPDATA%\JonsboD34MonRS\error.log`.
-Open an [issue](../../issues) with both files and your CPU / GPU model.
+On Windows, from an admin prompt, `jonsbo-d34-rs.exe --probe probe.txt` writes every sensor it finds, the defaults
+it would pick and how long a refresh takes. Errors go to `%APPDATA%\JonsboD34MonRS\error.log`.
+On Linux, use `jonsbo-d34-rs probe` and `journalctl -u jonsbo-d34-rs`.
+Open an [issue](../../issues) with that output and your CPU / GPU model.
 
 ## Build it yourself
 
@@ -97,7 +154,9 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 The script downloads a pinned, checksum-verified standalone Rust toolchain and the PawnIO setup into
 `.toolchain\`, and builds everything from there. **Nothing gets installed on your PC**: deleting `.toolchain\`
 removes it all. The MSI needs a .NET SDK 8+ to run WiX 5, whose packages also stay in `.toolchain\`.
-`-SkipInstaller` builds only the exe and the portable zip. Output lands in `dist\`.
+The Linux build comes from the same script, on the same Windows PC: a static musl binary, linked by Rust's own
+`rust-lld`, then packed as `.deb` and `.tar.gz` by Windows' built-in `tar`. No Linux machine or toolchain needed.
+`-SkipInstaller` skips the MSI, `-SkipLinux` the Linux packages. Output lands in `dist\`.
 
 ## Credits and license
 
