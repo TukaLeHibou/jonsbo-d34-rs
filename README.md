@@ -7,7 +7,7 @@ a replacement for JONSBO's own *PC Monitor All*.
 - One ~0.5 MB exe, no runtime to install, a few MB of RAM.
 - No sensor library: CPU sensors are read through the signed [PawnIO](https://pawnio.eu) driver with the
   official signed modules, GPU temperature straight from Windows (the query Task Manager uses).
-- Window that mirrors the case screen, dark and light themes, English / French / Russian, °C / °F,
+- Window drawn as the case screen itself (frame, glass panel, same layout), silver or dark frame, English / French / Russian, °C / °F,
   sensor refresh rate from 250 ms to 5 s (tray submenu or window button),
   sensor picker per value, autostart without UAC prompt, portable mode.
 

@@ -21,8 +21,24 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
-const W: f32 = 300.0;
-const H: f32 = 592.0;
+const W: f32 = 250.0;
+const H: f32 = 564.0;
+// The case screen panel inside its frame, and the settings rows at its bottom.
+const PX: f32 = 6.0;
+const PY: f32 = 6.0;
+const PW: f32 = W - 12.0;
+const PH: f32 = H - 12.0;
+const FOOTER: f32 = PY + 478.0;
+// The panel looks the same in both themes: it is the real screen.
+const PANEL_TOP: u32 = 0xFF05_0607;
+const PANEL_BOTTOM: u32 = 0xFF3A_3D41;
+const PANEL_TEXT: u32 = 0xFFF4_F7F8;
+const PANEL_LABEL: u32 = 0xFFE6_EAEC;
+const PANEL_UNIT: u32 = 0xFFC2_C8CB;
+const PANEL_RULE: u32 = 0xFF9A_A0A4;
+const PANEL_DOTS: u32 = 0xFFD4_E04A;
+const PANEL_DOTS_OFF: u32 = 0xFF1A_1D1F;
+const PANEL_HOT: u32 = 0xFFFF_5A4A;
 
 // Hit-test ids
 const ID_THEME: i32 = 1;
@@ -34,7 +50,6 @@ const ID_UNIT: i32 = 20;
 const ID_AUTOSTART: i32 = 21;
 const ID_SCREEN: i32 = 22;
 const ID_REFRESH: i32 = 23;
-const ID_GEAR: i32 = 30;
 
 /// Focus order: the four values, the toggles, quit, then the header buttons. Gears repeat the values.
 const FOCUS_ORDER: [i32; 12] = [
@@ -72,7 +87,8 @@ struct Fonts {
     seg_time: Font,
     seg_big: Font,
     seg_mid: Font,
-    label: Font,
+    label_small: Font,
+    label_big: Font,
     small: Font,
     unit: Font,
     pill: Font,
@@ -92,15 +108,17 @@ impl Fonts {
             })
         };
         let ui = |family: &str, px| Font::system(family, px).or_else(|| Font::system("Segoe UI", px)).or_else(|| Font::system("Arial", px));
+        let bold = |px| Font::system_styled("Segoe UI", px, gdip::BOLD).or_else(|| Font::system_styled("Arial", px, gdip::BOLD));
         let glyphs =
             |px| Font::system("Segoe Fluent Icons", px).or_else(|| Font::system("Segoe MDL2 Assets", px)).or_else(|| ui("Segoe UI", px));
         Some(Fonts {
-            seg_time: seg(34.0)?,
-            seg_big: seg(56.0)?,
-            seg_mid: seg(28.0)?,
-            label: ui("Segoe UI Semibold", 13.0)?,
+            seg_time: seg(30.0)?,
+            seg_big: seg(54.0)?,
+            seg_mid: seg(26.0)?,
+            label_small: bold(11.0)?,
+            label_big: bold(16.0)?,
             small: ui("Segoe UI", 12.0)?,
-            unit: ui("Segoe UI Semibold", 13.0)?,
+            unit: bold(11.0)?,
             pill: ui("Segoe UI", 12.0)?,
             glyph: glyphs(12.0)?,
             gear: glyphs(15.0)?,
@@ -437,12 +455,6 @@ fn activate(h: HWND, id: i32) {
                 sensor_menu(h, METRICS[(id - ID_METRIC) as usize], r.x, r.bottom(), false);
             }
         }
-        _ if (ID_GEAR..ID_GEAR + 4).contains(&id) => {
-            // Opens leftwards from the gear so the (wide) list stays inside the window's screen.
-            if let Some(r) = hit_rect(id) {
-                sensor_menu(h, METRICS[(id - ID_GEAR) as usize], r.right(), r.bottom(), true);
-            }
-        }
         _ => {}
     }
     unsafe { InvalidateRect(h, std::ptr::null(), 0) };
@@ -558,7 +570,7 @@ fn paint(h: HWND) {
         let old = SelectObject(mem, bmp);
         // The GDI+ graphics is released at the end of this block, before the copy.
         if let Some(g) = Gfx::from_hdc(mem) {
-            with_state(|s| draw(s, &g, h, cw, ch));
+            with_state(|s| draw(s, &g, h));
         }
         BitBlt(hdc, 0, 0, cw, ch, mem, 0, 0, SRCCOPY);
         SelectObject(mem, old);
@@ -568,7 +580,7 @@ fn paint(h: HWND) {
     }
 }
 
-fn draw(s: &mut State, g: &Gfx, h: HWND, cw: i32, ch: i32) {
+fn draw(s: &mut State, g: &Gfx, h: HWND) {
     let shared = tray::shared();
     let st = shared.settings.get();
     let t = theme::get(st.dark);
@@ -582,73 +594,92 @@ fn draw(s: &mut State, g: &Gfx, h: HWND, cw: i32, ch: i32) {
     let f = &s.fonts;
     let mut hits: Vec<(Rect, i32)> = Vec::new();
 
-    let mut p = Painter { g, t, f, hover, hits: &mut hits, fahrenheit: st.fahrenheit };
+    // Everything but the frame sits on the black panel, so the controls always use the dark colors.
+    let c = &theme::DARK;
+    let mut p = Painter { g, t: c, f, hover, hits: &mut hits, fahrenheit: st.fahrenheit };
 
-    // Header: status, language, theme, close
+    // The window is the case screen: a thin silver frame (Windows 11 rounds the window's corners to match),
+    // the black glass panel, then the values laid out like the real one.
+    let frame = Rect::new(0.0, 0.0, W, H);
+    g.fill_round_gradient(frame, 8.0, t.frame_edge, t.frame_light, 0.0, 0.0, W / 2.0, 0.0);
+    let (panel, rad) = (Rect::new(PX, PY, PW, PH), 6.0);
+    g.fill_round(PANEL_TOP, panel, rad);
+    // The panel turns grey towards the bottom, as the backlight leaks there.
+    let fade_from = PY + PH * 0.35;
+    g.fill_round_gradient(
+        Rect::new(PX, fade_from, PW, PY + PH - fade_from),
+        rad,
+        PANEL_TOP & 0x00FF_FFFF,
+        PANEL_BOTTOM,
+        0.0,
+        fade_from,
+        0.0,
+        PY + PH,
+    );
+    g.clip_round(panel, rad);
+    // Glass reflections: a soft sheen at the top, a faint diagonal band low on the left.
+    g.fill_polygon(0x0BFF_FFFF, &[(PX, PY), (PX + PW, PY), (PX + PW, PY + 30.0), (PX, PY + 90.0)]);
+    g.fill_polygon(0x09FF_FFFF, &[(PX, PY + PH * 0.62), (PX + PW, PY + PH * 0.36), (PX + PW, PY + PH * 0.43), (PX, PY + PH * 0.71)]);
+    g.reset_clip();
+    g.draw_round(0xFF00_0000, 1.5, panel, rad);
+
+    // Status, language, theme and minimize, small in the panel's top corners.
     let dot = if snap.error.is_some() {
-        t.bad
+        c.bad
     } else if snap.screen_connected {
-        t.ok
+        c.ok
     } else {
-        t.dim
+        c.dim
     };
-    g.fill_ellipse(dot, Rect::new(20.0, 20.0, 7.0, 7.0));
+    g.fill_ellipse(dot, Rect::new(PX + 12.0, PY + 16.0, 6.0, 6.0));
     let status = match &snap.error {
         Some(e) => L::error(e),
         None if snap.screen_connected => (if st.screen_on { L::screen_connected() } else { L::screen_off() }).into(),
         None => L::screen_not_found().into(),
     };
-    g.text(&f.small, &status, t.dim, 32.0, 15.0);
-    p.button(ID_LANGUAGE, Rect::new(W - 92.0, 10.0, 26.0, 26.0), L::language_button(), &f.pill, false, false);
-    p.button(ID_THEME, Rect::new(W - 64.0, 10.0, 26.0, 26.0), if st.dark { GLYPH_SUN } else { GLYPH_MOON }, &f.glyph, false, false);
+    g.text(&f.small, &status, c.dim, PX + 23.0, PY + 11.0);
+    let right = PX + PW - 4.0;
+    p.button(ID_LANGUAGE, Rect::new(right - 78.0, PY + 6.0, 26.0, 26.0), L::language_button(), &f.pill);
+    p.button(ID_THEME, Rect::new(right - 52.0, PY + 6.0, 26.0, 26.0), if st.dark { GLYPH_SUN } else { GLYPH_MOON }, &f.glyph);
     // Minimize = hide to the tray (the window is freed; sensors and the screen keep running).
-    p.button(ID_MINIMIZE, Rect::new(W - 36.0, 10.0, 26.0, 26.0), GLYPH_MINIMIZE, &f.glyph, false, false);
+    p.button(ID_MINIMIZE, Rect::new(right - 26.0, PY + 6.0, 26.0, 26.0), GLYPH_MINIMIZE, &f.glyph);
 
-    // TIME
-    p.label("TIME", 52.0);
-    p.digits(-1, &f.seg_time, Some("88:88"), &format!("{:02}:{:02}", snap.hour, snap.minute), None, 72.0);
-    p.rule(130.0);
+    p.label("TIME", &f.label_small, PY + 46.0);
+    p.digits(-1, &f.seg_time, &format!("{:02}:{:02}", snap.hour, snap.minute), None, PY + 64.0);
+    p.rule(PY + 120.0);
 
-    // CPU TEMP. with the 10-step bar
-    p.label("CPU TEMP.", 146.0);
-    p.bar(snap.cpu_temp, 170.0);
+    let label_x = p.label("CPU TEMP.", &f.label_big, PY + 134.0);
+    p.bar(snap.cpu_temp, label_x, PY + 162.0);
     let u = unit(st.fahrenheit);
-    p.digits(Metric::CpuTemp as i32, &f.seg_big, None, &temp_or_dash(&snap, snap.cpu_temp, st.fahrenheit), Some(u), 186.0);
-    p.rule(268.0);
+    p.digits(Metric::CpuTemp as i32, &f.seg_big, &temp_or_dash(&snap, snap.cpu_temp, st.fahrenheit), Some(u), PY + 174.0);
+    p.rule(PY + 260.0);
 
-    p.label("GPU TEMP.", 282.0);
-    p.digits(Metric::GpuTemp as i32, &f.seg_mid, None, &temp_or_dash(&snap, snap.gpu_temp, st.fahrenheit), Some(u), 302.0);
-    p.label("CPU USAGE", 348.0);
-    p.digits(Metric::CpuUsage as i32, &f.seg_mid, None, &whole(snap.cpu_usage), Some("%"), 368.0);
-    p.label("CPU FREQ", 414.0);
+    p.label("GPU TEMP.", &f.label_small, PY + 276.0);
+    p.digits(Metric::GpuTemp as i32, &f.seg_mid, &temp_or_dash(&snap, snap.gpu_temp, st.fahrenheit), Some(u), PY + 292.0);
+    p.label("CPU USAGE", &f.label_small, PY + 342.0);
+    p.digits(Metric::CpuUsage as i32, &f.seg_mid, &whole(snap.cpu_usage), Some("%"), PY + 358.0);
+    p.label("CPU FREQ", &f.label_small, PY + 408.0);
     let ghz = if snap.cpu_freq_mhz.is_nan() { "-.-".to_string() } else { format!("{:.1}", snap.cpu_freq_mhz / 1000.0) };
-    p.digits(Metric::CpuFreq as i32, &f.seg_mid, Some("8.8"), &ghz, Some("GHz"), 434.0);
+    p.digits(Metric::CpuFreq as i32, &f.seg_mid, &ghz, Some("GHz"), PY + 424.0);
 
-    // Footer toggles
-    g.line(t.border, 1.0, 20.0, 492.0, W - 20.0, 492.0);
+    // Settings, in the empty band at the bottom of the panel.
     let refresh = tray::refresh_label(st.refresh_ms);
     p.pills(
-        508.0,
-        &[
-            (ID_UNIT, None, u, true),
-            (ID_AUTOSTART, None, L::autostart(), st.autostart),
-            (ID_SCREEN, None, L::screen(), st.screen_on),
-            (ID_REFRESH, Some(GLYPH_REFRESH), &refresh, false),
-        ],
+        FOOTER,
+        &[(ID_UNIT, None, u, true), (ID_SCREEN, None, L::screen(), st.screen_on), (ID_REFRESH, Some(GLYPH_REFRESH), &refresh, false)],
     );
-    p.quit_button(548.0);
+    p.pills(FOOTER + 32.0, &[(ID_AUTOSTART, None, L::autostart(), st.autostart), (ID_QUIT, Some(GLYPH_POWER), L::exit(), false)]);
 
     if s.keyboard && s.focus >= 0 {
         let focused = FOCUS_ORDER[s.focus as usize];
         if let Some((r, _)) = hits.iter().find(|(_, id)| *id == focused) {
-            g.draw_round(t.accent, 1.5, r.inflate(2.0), 8.0);
+            g.draw_round(c.accent, 1.5, r.inflate(2.0), 8.0);
         }
     }
     s.hits = hits;
 
     g.reset_transform();
     g.smooth(false);
-    g.outline(t.border, Rect::new(0.0, 0.0, (cw - 1) as f32, (ch - 1) as f32));
 }
 
 fn temp_or_dash(_s: &Snapshot, c: f64, fahrenheit: bool) -> String {
@@ -670,94 +701,62 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    fn label(&mut self, text: &str, y: f32) {
-        let (w, _) = self.g.measure(&self.f.label, text);
-        self.g.text(&self.f.label, text, self.t.label, (W - w) / 2.0, y);
+    /// Centered panel caption; returns its left edge.
+    fn label(&mut self, text: &str, font: &Font, y: f32) -> f32 {
+        let (w, _) = self.g.measure(font, text);
+        let x = (W - w) / 2.0;
+        self.g.text(font, text, PANEL_LABEL, x, y);
+        x
     }
 
     fn rule(&mut self, y: f32) {
-        self.g.line(self.t.rule, 1.5, 46.0, y, W - 46.0, y);
+        self.g.line(PANEL_RULE, 1.5, W / 2.0 - 56.0, y, W / 2.0 + 56.0, y);
     }
 
-    fn bar(&mut self, celsius: f64, y: f32) {
+    /// The row of small lit squares above the CPU temperature: one per 10 degrees, red from 85 °C.
+    fn bar(&mut self, celsius: f64, x: f32, y: f32) {
         let lit = if celsius.is_nan() { 0 } else { (celsius.clamp(0.0, 100.0) / 10.0).round() as i32 };
-        let on = if celsius >= 85.0 { self.t.hot } else { self.t.warm };
-        let (size, gap) = (9.0, 4.0);
-        let x = (W - (10.0 * size + 9.0 * gap)) / 2.0;
+        let on = if celsius >= 85.0 { PANEL_HOT } else { PANEL_DOTS };
+        let (size, gap) = (5.0, 3.0);
         for i in 0..10 {
-            let c = if i < lit { on } else { self.t.bar_off };
+            let c = if i < lit { on } else { PANEL_DOTS_OFF };
             self.g.fill_rect(c, Rect::new(x + i as f32 * (size + gap), y, size, size));
         }
     }
 
-    /// Seven-segment number with "ghost" unlit segments behind it, like the real panel.
-    /// metric >= 0: the number is clickable and gets a gear button at the right edge (both open the sensor picker).
-    fn digits(&mut self, metric: i32, font: &Font, ghost: Option<&str>, value: &str, unit: Option<&str>, y: f32) {
-        let ghost = ghost.map(String::from).unwrap_or_else(|| "8".repeat(value.chars().count().max(2)));
-        let (gl, vl) = (ghost.chars().count(), value.chars().count());
-        // '!' is a blank of digit width in DSEG fonts: right-aligns the value over the ghost.
-        let shown = if vl < gl { format!("{}{}", "!".repeat(gl - vl), value) } else { value.to_string() };
-        let (gw, gh) = self.g.measure(font, &ghost);
-        let uw = unit.map(|u| self.g.measure(&self.f.unit, u).0 + 6.0).unwrap_or(0.0);
-        let x = (W - gw - uw) / 2.0;
+    /// Seven-segment number with its unit small at the bottom right, centered in the panel.
+    /// metric >= 0: clicking it opens the sensor picker; hovering shows a frame and a gear.
+    fn digits(&mut self, metric: i32, font: &Font, value: &str, unit: Option<&str>, y: f32) {
+        let (vw, vh) = self.g.measure(font, value);
+        let uw = unit.map(|u| self.g.measure(&self.f.unit, u).0 + 4.0).unwrap_or(0.0);
+        let x = (W - vw - uw) / 2.0;
         if metric >= 0 {
-            let (id, gear_id) = (ID_METRIC + metric, ID_GEAR + metric);
-            let hit = Rect::new(x - 12.0, y - 6.0, gw + uw + 24.0, gh + 12.0);
+            let id = ID_METRIC + metric;
+            let hit = Rect::new(PX + 8.0, y - 5.0, PW - 16.0, vh + 10.0);
             self.hits.push((hit, id));
             if self.hover == id {
-                self.g.fill_round(self.t.hover, hit, 8.0);
+                self.g.fill_round(0x14FF_FFFF, hit, 7.0);
+                self.g.draw_round(0x30FF_FFFF, 1.0, hit, 7.0);
+                let gh = self.f.gear.height;
+                self.g.text(&self.f.gear, GLYPH_GEAR, PANEL_UNIT, hit.right() - 22.0, hit.y + (hit.h - gh) / 2.0 + 1.0);
             }
-            // Framed so it reads as a button; hovering the number also lights up its gear.
-            let lit = self.hover == id;
-            let f = self.f;
-            self.button(gear_id, Rect::new(W - 48.0, y + gh / 2.0 - 14.0, 28.0, 28.0), GLYPH_GEAR, &f.gear, lit, true);
         }
-        self.g.text(font, &ghost, self.t.ghost, x, y);
-        self.g.text(font, &shown, self.t.text, x, y);
+        self.g.text(font, value, PANEL_TEXT, x, y);
         if let Some(u) = unit {
-            self.g.text(&self.f.unit, u, self.t.dim, x + gw + 6.0, y + gh - self.f.unit.height - 1.0);
+            self.g.text(&self.f.unit, u, PANEL_UNIT, x + vw + 4.0, y + vh - self.f.unit.height - 2.0);
         }
     }
 
-    fn button(&mut self, id: i32, r: Rect, text: &str, font: &Font, lit: bool, framed: bool) {
+    /// A borderless header button: dim, brighter with a background on hover.
+    fn button(&mut self, id: i32, r: Rect, text: &str, font: &Font) {
         self.hits.push((r, id));
         let hot = self.hover == id;
         if hot {
             self.g.fill_round(self.t.hover, r, 7.0);
         }
-        if framed {
-            self.g.draw_round(if hot || lit { self.t.accent } else { self.t.border }, 1.0, r, 7.0);
-        }
         let (tw, th) = self.g.measure(font, text);
-        let color = if hot {
-            self.t.text
-        } else if lit {
-            self.t.accent
-        } else if framed {
-            self.t.label
-        } else {
-            self.t.dim
-        };
+        let color = if hot { self.t.text } else { self.t.dim };
         self.g.text(font, text, color, r.x + (r.w - tw) / 2.0, r.y + (r.h - th) / 2.0);
-    }
-
-    /// Separate from the toggles on purpose: this one stops the program (and the case screen).
-    fn quit_button(&mut self, y: f32) {
-        let (h, gap) = (26.0, 6.0);
-        let text = L::quit();
-        let (tw, _) = self.g.measure(&self.f.pill, text);
-        let (gw, _) = self.g.measure(&self.f.glyph, GLYPH_POWER);
-        let w = gw + gap + tw + 24.0;
-        let r = Rect::new((W - w) / 2.0, y, w, h);
-        self.hits.push((r, ID_QUIT));
-        let hot = self.hover == ID_QUIT;
-        if hot {
-            self.g.fill_round(self.t.hover, r, 7.0);
-        }
-        self.g.draw_round(if hot { self.t.bad } else { self.t.border }, 1.0, r, 7.0);
-        let c = if hot { self.t.bad } else { self.t.dim };
-        self.g.text(&self.f.glyph, GLYPH_POWER, c, r.x + 12.0, y + (h - self.f.glyph.height) / 2.0 + 1.0);
-        self.g.text(&self.f.pill, text, c, r.x + 12.0 + gw + gap, y + (h - self.f.pill.height) / 2.0 + 1.0);
     }
 
     /// A row of toggles: (id, optional icon glyph, text, on).

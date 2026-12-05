@@ -15,6 +15,9 @@ pub fn startup() {
     }
 }
 
+/// Font style for Font::system_styled.
+pub const BOLD: i32 = 1;
+
 pub struct Font {
     f: *mut GpFont,
     /// Line spacing in pixels (WinForms' Font.Height).
@@ -24,21 +27,26 @@ pub struct Font {
 impl Font {
     /// A font from an installed family; None if the family isn't there.
     pub fn system(family: &str, px: f32) -> Option<Font> {
+        Font::system_styled(family, px, 0)
+    }
+
+    /// style: 0 regular, 1 bold.
+    pub fn system_styled(family: &str, px: f32, style: i32) -> Option<Font> {
         unsafe {
             let name = wide(family);
             let mut fam = null_mut();
             if GdipCreateFontFamilyFromName(name.as_ptr(), null_mut(), &mut fam) != 0 {
                 return None;
             }
-            let f = Font::from_family(fam, px);
+            let f = Font::from_family(fam, px, style);
             GdipDeleteFontFamily(fam);
             f
         }
     }
 
-    unsafe fn from_family(fam: *mut GpFontFamily, px: f32) -> Option<Font> {
+    unsafe fn from_family(fam: *mut GpFontFamily, px: f32, style: i32) -> Option<Font> {
         let mut f = null_mut();
-        if GdipCreateFont(fam, px, 0, UnitPixel, &mut f) != 0 {
+        if GdipCreateFont(fam, px, style, UnitPixel, &mut f) != 0 {
             return None;
         }
         let mut height = 0f32;
@@ -76,7 +84,7 @@ impl PrivateFamily {
     }
 
     pub fn font(&self, px: f32) -> Option<Font> {
-        unsafe { Font::from_family(self.family, px) }
+        unsafe { Font::from_family(self.family, px, 0) }
     }
 }
 
@@ -222,6 +230,40 @@ impl Gfx {
                 GdipDrawPath(self.g, pen, p);
             })
         });
+    }
+
+    /// Fills a rounded rectangle with a linear gradient from (x1, y1) in `from` to (x2, y2) in `to`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_round_gradient(&self, r: Rect, radius: f32, from: u32, to: u32, x1: f32, y1: f32, x2: f32, y2: f32) {
+        unsafe {
+            let (p1, p2) = (PointF { X: x1, Y: y1 }, PointF { X: x2, Y: y2 });
+            let mut b = null_mut();
+            if GdipCreateLineBrush(&p1, &p2, from, to, WrapModeTileFlipXY, &mut b) != 0 {
+                return;
+            }
+            self.with_round(r, radius, |p| {
+                GdipFillPath(self.g, b.cast(), p);
+            });
+            GdipDeleteBrush(b.cast());
+        }
+    }
+
+    pub fn fill_polygon(&self, color: u32, points: &[(f32, f32)]) {
+        let pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
+        self.with_brush(color, |b| unsafe {
+            GdipFillPolygon(self.g, b, pts.as_ptr(), pts.len() as i32, FillModeAlternate);
+        });
+    }
+
+    /// Restricts drawing to a rounded rectangle until reset_clip.
+    pub fn clip_round(&self, r: Rect, radius: f32) {
+        self.with_round(r, radius, |p| unsafe {
+            GdipSetClipPath(self.g, p, CombineModeReplace);
+        });
+    }
+
+    pub fn reset_clip(&self) {
+        unsafe { GdipResetClip(self.g) };
     }
 
     /// Draws text with its top-left at (x, y), typographic layout (no padding).
