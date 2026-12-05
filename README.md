@@ -16,8 +16,11 @@
 The D34's front screen shows the time, CPU temperature, GPU temperature, CPU load and CPU clock, but only
 while an app on the PC feeds it. JONSBO's own *PC Monitor All* does that for 15 to 19 % of a CPU core,
 72 MB of RAM and a handle leak, and Windows Defender flags it.
-This is a lightweight replacement written in Rust: a port of
-[Jonsbo D34 Mon](https://github.com/perseval-BLR/JonsboD34Mon), with no .NET and no sensor library.
+This is a lightweight replacement written in Rust, with no .NET and no sensor library.
+
+> 💡 **Inspired by [perseval-BLR/JonsboD34Mon](https://github.com/perseval-BLR/JonsboD34Mon)** by
+> [@perseval-BLR](https://github.com/perseval-BLR), the C# app that first freed the D34 from PC Monitor All
+> and worked out the screen's protocol. This project is a Rust port of it: go give it a ⭐ too.
 
 ## Why it's nice
 
