@@ -1,0 +1,6 @@
+/.toolchain/
+/target/
+/dist/
+/installer/bin/
+/installer/obj/
+/installer/License.rtf

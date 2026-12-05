@@ -1,0 +1,20 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+
+  <!--
+    Built by build.ps1 (cargo build first, then this project):
+      dotnet build JonsboD34MonRS.Installer.wixproj -c Release -p:AppDir=<folder of the exe> -p:Redist=<folder of PawnIO_setup.exe>
+    Produces one MSI per culture: bin\Release\<culture>\.
+  -->
+  <PropertyGroup>
+    <OutputName>JonsboD34MonRS</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Cultures>fr-FR;en-US;ru-RU</Cultures>
+    <DefineConstants>AppDir=$(AppDir);Redist=$(Redist);Version=$(Version)</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Util.wixext" Version="5.0.2" />
+    <PackageReference Include="WixToolset.UI.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+</Project>
