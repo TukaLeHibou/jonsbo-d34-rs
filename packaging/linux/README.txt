@@ -10,5 +10,7 @@ Settings:    /etc/jonsbo-d34-rs.conf (re-read on change, no restart needed)
 Status/log:  systemctl status jonsbo-d34-rs ; journalctl -u jonsbo-d34-rs
 Uninstall:   sudo ./uninstall.sh [--purge]
 
+Immutable distributions (Bazzite, Silverblue, SteamOS...): same commands, the binary goes to /usr/local/bin.
+
 Sensors: CPU through the kernel's hwmon drivers (k10temp / zenpower for AMD, coretemp for Intel),
 GPU through amdgpu / radeon / nouveau / xe / i915, and NVIDIA through nvidia-smi (proprietary driver).

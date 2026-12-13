@@ -57,7 +57,7 @@ It runs on **Windows** (tray app with a window) and **Linux** (a small systemd s
 Check your download against `SHA256SUMS.txt` on the release page:
 
 ```powershell
-Get-FileHash .\JonsboD34MonRS.1.1.0.en.msi -Algorithm SHA256
+Get-FileHash .\JonsboD34MonRS.1.1.1.en.msi -Algorithm SHA256
 ```
 
 You need:
@@ -96,18 +96,19 @@ On Linux it's a small **systemd service** with no window: one static binary (x86
 | CPU usage | `/proc/stat`: total or busiest core |
 | CPU freq. | cpufreq: fastest core (default), average, or each CPU |
 
-**Debian, Ubuntu, Mint, Pop!_OS...**: download `jonsbo-d34-rs_1.1.0_amd64.deb` from the
+**Debian, Ubuntu, Mint, Pop!_OS...**: download `jonsbo-d34-rs_1.1.1_amd64.deb` from the
 [latest release](../../releases/latest), then:
 
 ```sh
-sudo apt install ./jonsbo-d34-rs_1.1.0_amd64.deb
+sudo apt install ./jonsbo-d34-rs_1.1.1_amd64.deb
 ```
 
-**Any other distribution with systemd** (Fedora, Arch, openSUSE...): take the `.tar.gz`, then:
+**Any other distribution with systemd** (Fedora, Arch, openSUSE, and immutable ones like Bazzite, Silverblue
+or SteamOS, where the binary goes to `/usr/local/bin`): take the `.tar.gz`, then:
 
 ```sh
-tar -xzf jonsbo-d34-rs-1.1.0-linux-x86_64.tar.gz
-sudo ./jonsbo-d34-rs-1.1.0-linux-x86_64/install.sh      # uninstall.sh [--purge] removes it
+tar -xzf jonsbo-d34-rs-1.1.1-linux-x86_64.tar.gz
+sudo ./jonsbo-d34-rs-1.1.1-linux-x86_64/install.sh      # uninstall.sh [--purge] removes it
 ```
 
 The service starts right away and at every boot. Then:

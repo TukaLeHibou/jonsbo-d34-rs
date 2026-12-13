@@ -1,6 +1,6 @@
 [package]
 name = "jonsbo-d34-rs"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 description = "Drives the JONSBO D34 case screen (clock, CPU and GPU temperature, CPU load and clock) on Windows and Linux"
 license = "MIT"
